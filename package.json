@@ -1,0 +1,37 @@
+{
+  "name": "coop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "bun --watch src/server/index.ts",
+    "start": "bun src/server/index.ts",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.682.0",
+    "@aws-sdk/client-sesv2": "^3.682.0",
+    "@hono/node-server": "^1.13.0",
+    "@preact/signals": "^2.0.1",
+    "@shopg41/ai": "workspace:*",
+    "@shopg41/auth": "workspace:*",
+    "@shopg41/db": "workspace:*",
+    "@shopg41/ui": "workspace:*",
+    "@shopg41/wimp": "workspace:*",
+    "better-auth": "^1.0.14",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.7.0",
+    "preact": "^10.24.3",
+    "preact-router": "^4.1.2"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.9.3",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^20.0.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite": "^6.0.0"
+  }
+}
