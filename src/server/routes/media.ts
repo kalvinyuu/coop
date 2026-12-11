@@ -1,24 +1,28 @@
-import { Hono } from "hono"
-import { getUserId, getTenantId } from "../lib/auth.js"
-import { tenantKey, uploadImageToR2 } from "../lib/r2.js"
+import { createMediaRoutes, createMediaShareRoutes, type MediaCaller } from "@shopg41/media"
+import { getUserId, getWorkspace } from "../lib/auth.js"
 
-const media = new Hono()
-
-media.post("/upload", async (c) => {
+async function callerFor(c: Parameters<typeof getUserId>[0]): Promise<MediaCaller | null> {
   const userId = await getUserId(c)
-  if (!userId) return c.json({ error: "Unauthorized" }, 401)
-  const form = await c.req.formData()
-  const file = form.get("file")
-  if (!(file instanceof File)) {
-    return c.json({ error: "File required" }, 400)
-  }
-  const key = tenantKey(getTenantId(c))
-  const url = await uploadImageToR2(
-    key,
-    await file.arrayBuffer(),
-    file.type || "application/octet-stream",
-  )
-  return c.json({ url, key })
-})
+  if (!userId) return null
+  const ws = await getWorkspace(c)
+  if (!ws) return null
 
+  const scopes =
+    ws.role === "owner"
+      ? ["admin", "media:admin", "media:share"]
+      : ws.role === "approver"
+        ? ["media:read", "media:write", "media:share"]
+        : ["media:read", "media:write"]
+
+  return {
+    userId,
+    tenantId: ws.tenantId,
+    isTenantOwner: ws.role === "owner",
+    scopes,
+  }
+}
+
+/** Social posts need public URLs, so coop uploads publish by default. */
+const media = createMediaRoutes({ getCaller: callerFor, defaultVisibility: "public" })
+export const mediaShare = createMediaShareRoutes()
 export default media

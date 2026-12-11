@@ -287,7 +287,7 @@ export default function Composer() {
             </div>
           </div>
           <div class="flex-1 overflow-hidden">
-            <Wimp />
+            <Wimp onSaveImage={async (file) => ({ url: await uploadFile(file, file.name) })} />
           </div>
         </div>
       )}

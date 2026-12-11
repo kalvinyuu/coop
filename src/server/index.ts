@@ -10,7 +10,7 @@ import accountsRoute from "./routes/accounts.js"
 import postsRoute from "./routes/posts.js"
 import inboxRoute from "./routes/inbox.js"
 import telegramRoute from "./routes/telegram.js"
-import mediaRoute from "./routes/media.js"
+import mediaRoute, { mediaShare } from "./routes/media.js"
 import aiRoute from "./routes/ai.js"
 import workspaceRoute from "./routes/workspace.js"
 import { startPoller } from "./lib/poller.js"
@@ -28,6 +28,8 @@ app.use(
 )
 
 app.on(["POST", "GET"], "/api/auth/**", (c) => auth.handler(c.req.raw))
+// Public, token-addressed links: no tenant/session, resolved with platform scope.
+app.route("/api/media/share", mediaShare)
 app.use("/api/*", tenantMiddleware)
 
 app.route("/api/accounts", accountsRoute)
