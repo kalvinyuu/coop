@@ -7,6 +7,7 @@ import { tenantMiddleware, type AppVariables } from "@shopg41/auth"
 import { assertTenantRoleScoped } from "@shopg41/db"
 import { auth } from "./auth/index.js"
 import accountsRoute from "./routes/accounts.js"
+import ssoRoute from "./routes/sso.js"
 import postsRoute from "./routes/posts.js"
 import inboxRoute from "./routes/inbox.js"
 import telegramRoute from "./routes/telegram.js"
@@ -37,6 +38,7 @@ app.on(["POST", "GET"], "/api/auth/**", (c) => auth.handler(c.req.raw))
 app.route("/api/media/share", mediaShare)
 // Network webhooks are public and signature-verified; mount before tenantMiddleware.
 app.route("/api/webhooks", webhooksRoute)
+app.route("/api", ssoRoute)
 app.use("/api/*", tenantMiddleware)
 
 app.route("/api/accounts", accountsRoute)
