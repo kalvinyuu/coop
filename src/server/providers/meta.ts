@@ -4,6 +4,7 @@ import {
   type Provider,
   type PublishInput,
   type PublishResult,
+  type SentDm,
 } from "./types.js"
 
 const GRAPH = "https://graph.facebook.com/v21.0"
@@ -14,8 +15,11 @@ const SCOPES = [
   "pages_show_list",
   "pages_read_engagement",
   "pages_manage_posts",
+  "pages_manage_metadata",
+  "pages_messaging",
   "instagram_basic",
   "instagram_content_publish",
+  "instagram_business_manage_messages",
 ].join(",")
 
 function appId() {
@@ -159,6 +163,66 @@ export const metaProvider: Provider = {
       return { done: true, error: status.status || "Instagram container failed" }
     }
     return { done: false }
+  },
+  async sendDm({ conversationId, text, credential, meta, attachments }) {
+    // page token works for both the Page thread and its linked IG account
+    const id = meta.igUserId || meta.pageId
+    if (!id) throw new Error("Meta: account is missing its page/IG id")
+    const ig = !!meta.igUserId
+    const sent: SentDm[] = []
+    const send = async (message: Record<string, unknown>) => {
+      const res = await fetch(`${GRAPH}/${id}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          access_token: credential.accessToken,
+          recipient: { id: conversationId },
+          message,
+          ...(ig ? {} : { messaging_type: "RESPONSE" }),
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || json.error) {
+        throw new Error(`Meta DM: ${json.error?.message || res.statusText}`)
+      }
+      return json.message_id as string
+    }
+    if (text) {
+      sent.push({ externalId: await send({ text }), content: text, attachments: [] })
+    }
+    for (const attachment of (attachments ?? []).slice(0, 4)) {
+      const type = attachment.contentType?.startsWith("video/")
+        ? "video"
+        : attachment.contentType?.startsWith("audio/")
+          ? "audio"
+          : attachment.contentType?.startsWith("image/")
+            ? "image"
+            : "file"
+      const messageId = await send({
+        attachment: { type, payload: { url: attachment.url, is_reusable: false } },
+      })
+      sent.push({ externalId: messageId, content: "", attachments: [attachment] })
+    }
+    if (!sent.length) throw new Error("Meta DM: nothing to send")
+    return sent
+  },
+
+  // Subscribe the page/IG account to message webhooks after OAuth. Best effort:
+  // publishing still works without it, but DMs will not arrive until it does.
+  async subscribe(account) {
+    const token = account.credential.accessToken
+    const ig = account.meta.igUserId as string | undefined
+    const id = ig || (account.meta.pageId as string) || account.externalId
+    const fields = ig ? "messages" : "messages,message_echoes"
+    const res = await fetch(
+      `${GRAPH}/${id}/subscribed_apps?access_token=${encodeURIComponent(token)}` +
+        `&subscribed_fields=${encodeURIComponent(fields)}`,
+      { method: "POST" },
+    )
+    if (!res.ok) {
+      const body = await res.text()
+      console.warn(`[coop] meta webhook subscription failed for ${account.handle}: ${body}`)
+    }
   },
   // page/ig tokens don't expire — no refresh needed
 }

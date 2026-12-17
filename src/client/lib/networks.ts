@@ -3,6 +3,7 @@ export const NETWORK_LABELS: Record<string, string> = {
   instagram: "Instagram",
   x: "X (Twitter)",
   tiktok: "TikTok",
+  youtube: "YouTube",
 }
 
 export const NETWORK_COLORS: Record<string, string> = {
@@ -10,6 +11,7 @@ export const NETWORK_COLORS: Record<string, string> = {
   instagram: "bg-pink-100 text-pink-800",
   x: "bg-neutral-200 text-neutral-800",
   tiktok: "bg-fuchsia-100 text-fuchsia-800",
+  youtube: "bg-red-100 text-red-800",
 }
 
 export const STATUS_COLORS: Record<string, string> = {

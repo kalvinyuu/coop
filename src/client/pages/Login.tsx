@@ -1,5 +1,6 @@
 import { route } from "preact-router"
 import { useSignal, useSignalEffect } from "@preact/signals"
+import { withBase } from "@shopg41/ui"
 import { login, register, user } from "../stores/auth"
 
 export default function Login() {
@@ -35,7 +36,10 @@ export default function Login() {
         onSubmit={submit}
         class="w-80 space-y-3 bg-white p-6 rounded-lg border border-sg-border"
       >
-        <h1 class="text-xl font-bold text-center">🐔 The Coop</h1>
+        <div class="flex items-center justify-center gap-2">
+          <img src={withBase("/favicon.svg")} alt="" class="h-9 w-9 rounded-sg-sm object-cover" />
+          <h1 class="text-xl font-bold text-center">The Coop</h1>
+        </div>
         {mode.value === "register" && (
           <input
             class="w-full border border-sg-border-strong rounded px-3 py-2 text-sm"

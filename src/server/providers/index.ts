@@ -1,6 +1,7 @@
 import { metaProvider } from "./meta.js"
 import { xProvider, xCodeChallenge, xCodeVerifier } from "./x.js"
 import { tiktokProvider, tiktokCodeChallenge, tiktokCodeVerifier } from "./tiktok.js"
+import { youtubeProvider } from "./youtube.js"
 import type { Network, Provider } from "./types.js"
 
 export const providers: Record<Network, Provider> = {
@@ -8,6 +9,7 @@ export const providers: Record<Network, Provider> = {
   instagram: metaProvider,
   x: xProvider,
   tiktok: tiktokProvider,
+  youtube: youtubeProvider,
 }
 
 export function getProvider(network: string): Provider | null {
@@ -19,9 +21,13 @@ export function makeCodeChallenge(network: Network): {
   verifier: string
   challenge: string
 } {
-  const verifier = network === "x" ? xCodeVerifier() : tiktokCodeVerifier()
-  return {
-    verifier,
-    challenge: network === "x" ? xCodeChallenge(verifier) : tiktokCodeChallenge(verifier),
+  if (network === "x") {
+    const verifier = xCodeVerifier()
+    return { verifier, challenge: xCodeChallenge(verifier) }
   }
+  if (network === "tiktok") {
+    const verifier = tiktokCodeVerifier()
+    return { verifier, challenge: tiktokCodeChallenge(verifier) }
+  }
+  return { verifier: "", challenge: "" }
 }

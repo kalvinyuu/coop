@@ -18,17 +18,25 @@ export default function Layout({ children }: { children?: ComponentChildren }) {
     <AppShell
       title="The Coop"
       accent="bg-amber-600"
+      logoSrc={withBase("/favicon.svg")}
       nav={nav}
       user={user.value}
       loading={authLoading.value}
-      onSignOut={() => logout().then(() => route("/login", true))}
+      onSignOut={() => {
+        route("/login", true)
+        void logout()
+      }}
     >
       {!user.value && (
         <div class="border-b border-sg-border bg-amber-50 px-4 py-2 text-xs text-sg-muted">
           Demo mode — sample data, nothing is saved.{" "}
-          <a class="text-sg-primary hover:underline" href={withBase("/login")}>
+          <button
+            type="button"
+            class="font-medium text-sg-primary hover:underline"
+            onClick={() => route("/login", true)}
+          >
             Sign in
-          </a>{" "}
+          </button>{" "}
           to use your own.
         </div>
       )}

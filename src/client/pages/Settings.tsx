@@ -1,4 +1,4 @@
-import { useSignal } from "@preact/signals"
+import { useSignal, useSignalEffect } from "@preact/signals"
 import { queryClient, useQuery } from "@shopg41/ui"
 import { NETWORK_LABELS } from "../lib/networks"
 
@@ -18,7 +18,7 @@ interface Member {
   email: string
 }
 
-const NETWORK_ORDER = ["facebook", "instagram", "x", "tiktok"]
+const NETWORK_ORDER = ["facebook", "instagram", "x", "tiktok", "youtube"]
 
 export default function Settings() {
   const accountsQuery = useQuery<Account[]>(() => ({
@@ -44,6 +44,155 @@ export default function Settings() {
   const inviteEmail = useSignal("")
   const inviteRole = useSignal("editor")
   const inviteError = useSignal("")
+
+  const appsQuery = useQuery<{ x: { configured: boolean; clientId: string } }>(() => ({
+    queryKey: ["apps"],
+    queryFn: async () => {
+      const res = await fetch("/api/accounts/apps", { credentials: "include" })
+      return res.ok ? res.json() : { x: { configured: false, clientId: "" } }
+    },
+  }))
+  const xClientId = useSignal("")
+  const xClientSecret = useSignal("")
+  const appError = useSignal("")
+  const appSaved = useSignal("")
+
+  const matrixQuery = useQuery<{
+    configured: boolean
+    homeserverUrl?: string
+    userId?: string
+    running?: boolean
+    error?: string | null
+  }>(() => ({
+    queryKey: ["matrix"],
+    queryFn: async () => {
+      const res = await fetch("/api/matrix", { credentials: "include" })
+      return res.ok ? res.json() : { configured: false }
+    },
+  }))
+  const matrixHomeserver = useSignal("https://matrix.org")
+  const matrixToken = useSignal("")
+  const matrixError = useSignal("")
+  const matrixSaved = useSignal("")
+  const matrixInit = useSignal(false)
+
+  const discordQuery = useQuery<{
+    configured: boolean
+    botUsername?: string
+    channelIds?: string
+    running?: boolean
+    error?: string | null
+  }>(() => ({
+    queryKey: ["discord"],
+    queryFn: async () => {
+      const res = await fetch("/api/discord", { credentials: "include" })
+      return res.ok ? res.json() : { configured: false }
+    },
+  }))
+  const discordToken = useSignal("")
+  const discordChannels = useSignal("")
+  const discordError = useSignal("")
+  const discordSaved = useSignal("")
+  const discordInit = useSignal(false)
+
+  useSignalEffect(() => {
+    const data = appsQuery.data.value
+    if (data && !xClientId.value) xClientId.value = data.x.clientId
+  })
+
+  useSignalEffect(() => {
+    const data = matrixQuery.data.value
+    if (data?.configured && data.homeserverUrl && !matrixInit.value) {
+      matrixHomeserver.value = data.homeserverUrl
+      matrixInit.value = true
+    }
+  })
+
+  useSignalEffect(() => {
+    const data = discordQuery.data.value
+    if (data?.configured && !discordInit.value) {
+      discordChannels.value = data.channelIds ?? ""
+      discordInit.value = true
+    }
+  })
+
+  async function saveMatrix() {
+    matrixError.value = ""
+    matrixSaved.value = ""
+    const res = await fetch("/api/matrix", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        homeserverUrl: matrixHomeserver.value,
+        accessToken: matrixToken.value,
+      }),
+    })
+    const json = (await res.json().catch(() => ({}))) as { error?: string; userId?: string }
+    if (!res.ok) {
+      matrixError.value = json.error || "Save failed"
+      return
+    }
+    matrixToken.value = ""
+    matrixSaved.value = `Connected as ${json.userId ?? "bot"}`
+    queryClient.invalidateQueries({ queryKey: ["matrix"] })
+  }
+
+  async function disconnectMatrix() {
+    await fetch("/api/matrix", { method: "DELETE", credentials: "include" })
+    matrixSaved.value = ""
+    queryClient.invalidateQueries({ queryKey: ["matrix"] })
+  }
+
+  async function saveDiscord() {
+    discordError.value = ""
+    discordSaved.value = ""
+    const res = await fetch("/api/discord", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        botToken: discordToken.value,
+        channelIds: discordChannels.value,
+      }),
+    })
+    const json = (await res.json().catch(() => ({}))) as { error?: string; botUsername?: string }
+    if (!res.ok) {
+      discordError.value = json.error || "Save failed"
+      return
+    }
+    discordToken.value = ""
+    discordSaved.value = `Connected as ${json.botUsername ?? "bot"}`
+    queryClient.invalidateQueries({ queryKey: ["discord"] })
+  }
+
+  async function disconnectDiscord() {
+    await fetch("/api/discord", { method: "DELETE", credentials: "include" })
+    discordSaved.value = ""
+    queryClient.invalidateQueries({ queryKey: ["discord"] })
+  }
+
+  async function saveXApp() {
+    appError.value = ""
+    appSaved.value = ""
+    const res = await fetch("/api/accounts/apps/x", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        clientId: xClientId.value,
+        clientSecret: xClientSecret.value,
+      }),
+    })
+    const json = (await res.json().catch(() => ({}))) as { error?: string }
+    if (!res.ok) {
+      appError.value = json.error || "Save failed"
+      return
+    }
+    xClientSecret.value = ""
+    appSaved.value = "Saved — connect X above."
+    queryClient.invalidateQueries({ queryKey: ["apps"] })
+  }
 
   async function invite() {
     inviteError.value = ""
@@ -125,6 +274,153 @@ export default function Settings() {
           </div>
         ))}
       </div>
+
+      {workspace?.role === "owner" && (
+        <div class="mb-6 bg-white border border-sg-border rounded px-4 py-3">
+          <h2 class="text-sm font-bold">X (Twitter) app keys — BYOK</h2>
+          <p class="text-xs text-sg-muted mt-1 mb-3">
+            X posting and DMs use your own X developer app. Create one at developer.x.com with OAuth
+            2.0, then paste its Client ID and Secret here. Stored encrypted; each workspace keeps
+            its own keys.
+          </p>
+          <div class="flex flex-col gap-2">
+            <input
+              placeholder="Client ID"
+              class="border border-sg-border rounded px-2 py-1.5 text-sm"
+              value={xClientId.value}
+              onInput={(e) => (xClientId.value = (e.target as HTMLInputElement).value)}
+            />
+            <input
+              type="password"
+              placeholder={appsQuery.data.value?.x.configured ? "Secret (saved)" : "Client secret"}
+              class="border border-sg-border rounded px-2 py-1.5 text-sm"
+              value={xClientSecret.value}
+              onInput={(e) => (xClientSecret.value = (e.target as HTMLInputElement).value)}
+            />
+            <div class="flex items-center gap-3">
+              <button
+                class="bg-amber-500 text-white rounded px-3 py-1.5 text-sm hover:bg-amber-600"
+                onClick={saveXApp}
+              >
+                save keys
+              </button>
+              {appsQuery.data.value?.x.configured && (
+                <span class="text-xs text-green-700">configured</span>
+              )}
+              {appSaved.value && <span class="text-xs text-green-700">{appSaved.value}</span>}
+              {appError.value && <span class="text-xs text-sg-danger">{appError.value}</span>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {workspace?.role === "owner" && (
+        <div class="mb-6 bg-white border border-sg-border rounded px-4 py-3">
+          <h2 class="text-sm font-bold">Matrix bridge</h2>
+          <p class="text-xs text-sg-muted mt-1 mb-3">
+            Log in as a bot account, copy its access token (Element → Settings → Help &amp; About →
+            Access token), and invite the bot to a room. Room messages land in the inbox; replies go
+            back as the bot. End-to-end encrypted rooms show <code>[encrypted message]</code> — this
+            bridge does not decrypt.
+          </p>
+          {matrixQuery.data.value?.configured && (
+            <p class="text-xs text-green-700 mb-2">
+              Connected as {matrixQuery.data.value.userId} ·{" "}
+              {matrixQuery.data.value.running ? "syncing" : "stopped"}
+              {matrixQuery.data.value.error ? ` · ${matrixQuery.data.value.error}` : ""}
+            </p>
+          )}
+          <div class="flex flex-col gap-2">
+            <input
+              placeholder="https://matrix.org"
+              class="border border-sg-border rounded px-2 py-1.5 text-sm"
+              value={matrixHomeserver.value}
+              onInput={(e) => (matrixHomeserver.value = (e.target as HTMLInputElement).value)}
+            />
+            <input
+              type="password"
+              placeholder={
+                matrixQuery.data.value?.configured
+                  ? "New access token (to replace)"
+                  : "Access token"
+              }
+              class="border border-sg-border rounded px-2 py-1.5 text-sm"
+              value={matrixToken.value}
+              onInput={(e) => (matrixToken.value = (e.target as HTMLInputElement).value)}
+            />
+            <div class="flex items-center gap-3">
+              <button
+                class="bg-amber-500 text-white rounded px-3 py-1.5 text-sm hover:bg-amber-600"
+                onClick={saveMatrix}
+              >
+                {matrixQuery.data.value?.configured ? "update bridge" : "connect"}
+              </button>
+              {matrixQuery.data.value?.configured && (
+                <button class="text-xs text-sg-danger hover:underline" onClick={disconnectMatrix}>
+                  disconnect
+                </button>
+              )}
+              {matrixSaved.value && <span class="text-xs text-green-700">{matrixSaved.value}</span>}
+              {matrixError.value && <span class="text-xs text-sg-danger">{matrixError.value}</span>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {workspace?.role === "owner" && (
+        <div class="mb-6 bg-white border border-sg-border rounded px-4 py-3">
+          <h2 class="text-sm font-bold">Discord bridge</h2>
+          <p class="text-xs text-sg-muted mt-1 mb-3">
+            Create a bot at discord.com/developers/applications, enable the <b>Message Content</b>{" "}
+            intent, invite it to your server, and paste its token. Images sent to the bot are copied
+            to your media bucket and shown in the inbox; replies and image attachments are posted
+            back as the bot.
+          </p>
+          {discordQuery.data.value?.configured && (
+            <p class="text-xs text-green-700 mb-2">
+              Connected as {discordQuery.data.value.botUsername} ·{" "}
+              {discordQuery.data.value.running ? "listening" : "stopped"}
+              {discordQuery.data.value.error ? ` · ${discordQuery.data.value.error}` : ""}
+            </p>
+          )}
+          <div class="flex flex-col gap-2">
+            <input
+              type="password"
+              placeholder={
+                discordQuery.data.value?.configured ? "New bot token (to replace)" : "Bot token"
+              }
+              class="border border-sg-border rounded px-2 py-1.5 text-sm"
+              value={discordToken.value}
+              onInput={(e) => (discordToken.value = (e.target as HTMLInputElement).value)}
+            />
+            <input
+              placeholder="Channel IDs (comma-separated; empty = all the bot can read)"
+              class="border border-sg-border rounded px-2 py-1.5 text-sm"
+              value={discordChannels.value}
+              onInput={(e) => (discordChannels.value = (e.target as HTMLInputElement).value)}
+            />
+            <div class="flex items-center gap-3">
+              <button
+                class="bg-amber-500 text-white rounded px-3 py-1.5 text-sm hover:bg-amber-600"
+                onClick={saveDiscord}
+              >
+                {discordQuery.data.value?.configured ? "update bridge" : "connect"}
+              </button>
+              {discordQuery.data.value?.configured && (
+                <button class="text-xs text-sg-danger hover:underline" onClick={disconnectDiscord}>
+                  disconnect
+                </button>
+              )}
+              {discordSaved.value && (
+                <span class="text-xs text-green-700">{discordSaved.value}</span>
+              )}
+              {discordError.value && (
+                <span class="text-xs text-sg-danger">{discordError.value}</span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <p class="text-sm text-sg-muted">Loading…</p>
@@ -223,9 +519,10 @@ export default function Settings() {
       {inviteError.value && <p class="mt-2 text-xs text-sg-danger">{inviteError.value}</p>}
 
       <p class="mt-8 text-xs text-sg-muted leading-relaxed">
-        TikTok posts stay private (SELF_ONLY) until the app passes TikTok's content posting audit.
-        Instagram/Facebook require your accounts to be added as testers/roles of the Meta app while
-        it is in development mode.
+        TikTok picks the most public privacy level the creator allows, but posts stay private
+        (SELF_ONLY) until the app passes TikTok's content posting audit. Instagram/Facebook
+        messaging requires the Messenger + Instagram products and their permissions on the Meta app.
+        YouTube needs a video and uses ~1,600 of the 10,000 daily API quota units per upload.
       </p>
     </div>
   )

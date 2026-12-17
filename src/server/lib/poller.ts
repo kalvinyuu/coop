@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto"
-import { and, asc, eq, inArray, isNotNull, lt, lte, or, isNull } from "drizzle-orm"
+import { and, asc, eq, isNotNull, lte, or } from "drizzle-orm"
 import { schema, withPlatform } from "@shopg41/db"
 import { db } from "../auth/index.js"
-import { providers, getProvider } from "../providers/index.js"
-import type { Credential } from "../providers/types.js"
+import { getProvider } from "../providers/index.js"
+import type { Credential, Network } from "../providers/types.js"
 import { decryptJson, encryptJson } from "./crypto.js"
+import { resolveApp } from "./apps.js"
 import { sendEmail } from "./ses.js"
 
 const { socialAccounts, socialPosts, socialPostTargets, user } = schema
@@ -188,7 +188,11 @@ async function refreshExpiringTokens(): Promise<void> {
     .where(
       and(
         lte(socialAccounts.expiresAt, soon),
-        or(eq(socialAccounts.network, "x"), eq(socialAccounts.network, "tiktok")),
+        or(
+          eq(socialAccounts.network, "x"),
+          eq(socialAccounts.network, "tiktok"),
+          eq(socialAccounts.network, "youtube"),
+        ),
       ),
     )
   for (const account of accounts) {
@@ -196,7 +200,8 @@ async function refreshExpiringTokens(): Promise<void> {
     if (!provider?.refresh) continue
     try {
       const credential = decryptJson<Credential>(account.credential)
-      const refreshed = await provider.refresh(credential)
+      const app = await resolveApp(account.network as Network, account.tenantId)
+      const refreshed = await provider.refresh(credential, app ?? undefined)
       if (!refreshed) continue
       await db
         .update(socialAccounts)
@@ -285,7 +290,11 @@ async function nextWakeAt(): Promise<Date | null> {
     .from(socialAccounts)
     .where(
       and(
-        or(eq(socialAccounts.network, "x"), eq(socialAccounts.network, "tiktok")),
+        or(
+          eq(socialAccounts.network, "x"),
+          eq(socialAccounts.network, "tiktok"),
+          eq(socialAccounts.network, "youtube"),
+        ),
         isNotNull(socialAccounts.expiresAt),
       ),
     )

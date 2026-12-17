@@ -1,17 +1,32 @@
 import { createHash, randomBytes } from "node:crypto"
-import { isVideoUrl, type ConnectResult, type Credential, type Provider } from "./types.js"
+import {
+  isVideoUrl,
+  type AppCredentials,
+  type ConnectResult,
+  type Credential,
+  type IncomingDm,
+  type Provider,
+} from "./types.js"
 
-// X API v2: OAuth2 PKCE + tweet posting; media upload via v1.1 endpoints
+// X API v2: OAuth2 PKCE + tweet posting + DMs; media upload via v1.1 endpoints
 
-const SCOPES = ["tweet.read", "tweet.write", "users.read", "offline.access", "media.write"].join(
-  " ",
-)
+const SCOPES = [
+  "tweet.read",
+  "tweet.write",
+  "users.read",
+  "offline.access",
+  "media.write",
+  "dm.read",
+  "dm.write",
+].join(" ")
 
-function clientId() {
-  return process.env.X_CLIENT_ID!
-}
-function clientSecret() {
-  return process.env.X_CLIENT_SECRET!
+function credentials(app?: AppCredentials) {
+  const clientId = app?.clientId || process.env.X_CLIENT_ID
+  const clientSecret = app?.clientSecret || process.env.X_CLIENT_SECRET
+  if (!clientId || !clientSecret) {
+    throw new Error("X: add your X developer app keys in Settings (BYOK)")
+  }
+  return { clientId, clientSecret }
 }
 
 export function xCodeVerifier(): string {
@@ -22,8 +37,9 @@ export function xCodeChallenge(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url")
 }
 
-async function xTokenRequest(body: Record<string, string>, credential?: Credential) {
-  const auth = Buffer.from(`${clientId()}:${clientSecret()}`).toString("base64")
+async function xTokenRequest(body: Record<string, string>, app?: AppCredentials) {
+  const { clientId, clientSecret } = credentials(app)
+  const auth = Buffer.from(`${clientId}:${clientSecret}`).toString("base64")
   const res = await fetch("https://api.x.com/2/oauth2/token", {
     method: "POST",
     headers: {
@@ -93,11 +109,32 @@ async function uploadVideo(url: string, token: string): Promise<string> {
   return mediaId
 }
 
+type XDmEvent = {
+  id: string
+  text?: string
+  event_type?: string
+  created_at?: string
+  dm_conversation_id?: string
+  sender_id?: string
+  participant_ids?: string[]
+  attachments?: { media_keys?: string[] }
+}
+
+type XUser = { id: string; username?: string; name?: string }
+type XMedia = { media_key?: string; type?: string; url?: string; preview_image_url?: string }
+
+function pickConversationPartner(event: XDmEvent, users: XUser[], selfId: string) {
+  const partners = (event.participant_ids ?? []).filter((id) => id !== selfId)
+  const partner = users.find((u) => partners.includes(u.id)) ?? users.find((u) => u.id !== selfId)
+  return partner
+}
+
 export const xProvider: Provider = {
-  authUrl(state, codeChallenge, redirectUri) {
+  authUrl(state, codeChallenge, redirectUri, app) {
+    const { clientId } = credentials(app)
     const url = new URL("https://x.com/i/oauth2/authorize")
     url.searchParams.set("response_type", "code")
-    url.searchParams.set("client_id", clientId())
+    url.searchParams.set("client_id", clientId)
     url.searchParams.set("redirect_uri", redirectUri)
     url.searchParams.set("state", state)
     url.searchParams.set("scope", SCOPES)
@@ -106,13 +143,16 @@ export const xProvider: Provider = {
     return url.toString()
   },
 
-  async exchangeCode(code, codeVerifier, redirectUri): Promise<ConnectResult> {
-    const token = await xTokenRequest({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
-      code_verifier: codeVerifier,
-    })
+  async exchangeCode(code, codeVerifier, redirectUri, app): Promise<ConnectResult> {
+    const token = await xTokenRequest(
+      {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: codeVerifier,
+      },
+      app,
+    )
     const me = await (
       await fetch("https://api.x.com/2/users/me", {
         headers: { Authorization: `Bearer ${token.access_token}` },
@@ -162,12 +202,95 @@ export const xProvider: Provider = {
     return { externalId: json.data.id }
   },
 
-  async refresh(credential) {
-    if (!credential.refreshToken) return null
-    const token = await xTokenRequest({
-      grant_type: "refresh_token",
-      refresh_token: credential.refreshToken,
+  async sendDm({ conversationId, text, credential, attachments }) {
+    const attachment = attachments?.[0]
+    let mediaId: string | undefined
+    if (attachment) {
+      mediaId = isVideoUrl(attachment.url)
+        ? await uploadVideo(attachment.url, credential.accessToken)
+        : await uploadImage(attachment.url, credential.accessToken)
+    }
+    const res = await fetch(
+      `https://api.x.com/2/dm_conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${credential.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          text,
+          ...(mediaId ? { attachments: [{ media_id: mediaId }] } : {}),
+        }),
+      },
+    )
+    const json = await res.json()
+    if (!res.ok || !json.data) throw new Error(`X DM: ${JSON.stringify(json.errors || json)}`)
+    return [
+      {
+        externalId: json.data.dm_event_id || json.data.id,
+        content: text,
+        attachments: attachment ? [attachment] : [],
+      },
+    ]
+  },
+
+  // X webhooks need Account Activity API access + OAuth 1.0a subscription, so
+  // BYOK works by pulling the last page of events when the inbox asks.
+  // shortcut: newest 100 events only; paginate by next_token if volume demands.
+  async syncDms(credential, meta): Promise<IncomingDm[]> {
+    const selfId = String(meta.selfId ?? "")
+    const url = new URL("https://api.x.com/2/dm_events")
+    url.searchParams.set("max_results", "100")
+    url.searchParams.set("event_types", "MessageCreate")
+    url.searchParams.set("expansions", "sender_id,participant_ids,attachments.media_keys")
+    url.searchParams.set("user.fields", "username,name")
+    url.searchParams.set(
+      "dm_event.fields",
+      "id,text,event_type,created_at,dm_conversation_id,attachments",
+    )
+    url.searchParams.set("media.fields", "url,type,preview_image_url")
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${credential.accessToken}` },
     })
+    const json = await res.json()
+    if (!res.ok) throw new Error(`X DMs: ${JSON.stringify(json.errors || json)}`)
+    const events: XDmEvent[] = json.data ?? []
+    const users: XUser[] = json.includes?.users ?? []
+    const media: XMedia[] = json.includes?.media ?? []
+    return events.map((event) => {
+      const partner = pickConversationPartner(event, users, selfId)
+      const fromSelf = event.sender_id ? event.sender_id === selfId : !partner
+      const attachments = (event.attachments?.media_keys ?? []).flatMap((key) => {
+        const item = media.find((entry) => entry.media_key === key)
+        const url = item?.url || item?.preview_image_url
+        if (!item || !url) return []
+        const contentType =
+          item.type === "video" ? "video/mp4" : item.type === "gif" ? "image/gif" : "image/jpeg"
+        return [{ url, contentType }]
+      })
+      return {
+        externalId: event.id,
+        conversationId: event.dm_conversation_id || partner?.id || event.id,
+        senderId: fromSelf ? selfId : (event.sender_id ?? partner?.id ?? "unknown"),
+        senderName: partner?.name || partner?.username || "X user",
+        text: event.text ?? "",
+        attachments,
+        fromSelf,
+        createdAt: event.created_at ? new Date(event.created_at) : new Date(),
+      }
+    })
+  },
+
+  async refresh(credential, app) {
+    if (!credential.refreshToken) return null
+    const token = await xTokenRequest(
+      {
+        grant_type: "refresh_token",
+        refresh_token: credential.refreshToken,
+      },
+      app,
+    )
     return {
       credential: {
         ...credential,

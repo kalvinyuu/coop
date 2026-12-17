@@ -13,7 +13,12 @@ import telegramRoute from "./routes/telegram.js"
 import mediaRoute, { mediaShare } from "./routes/media.js"
 import aiRoute from "./routes/ai.js"
 import workspaceRoute from "./routes/workspace.js"
+import webhooksRoute from "./routes/webhooks.js"
+import matrixRoute from "./routes/matrix.js"
+import discordRoute from "./routes/discord.js"
 import { startPoller } from "./lib/poller.js"
+import { startMatrixBridges } from "./lib/matrix.js"
+import { startDiscordBridges } from "./lib/discord.js"
 
 const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5174"
 
@@ -30,6 +35,8 @@ app.use(
 app.on(["POST", "GET"], "/api/auth/**", (c) => auth.handler(c.req.raw))
 // Public, token-addressed links: no tenant/session, resolved with platform scope.
 app.route("/api/media/share", mediaShare)
+// Network webhooks are public and signature-verified; mount before tenantMiddleware.
+app.route("/api/webhooks", webhooksRoute)
 app.use("/api/*", tenantMiddleware)
 
 app.route("/api/accounts", accountsRoute)
@@ -39,6 +46,8 @@ app.route("/api/telegram", telegramRoute)
 app.route("/api/media", mediaRoute)
 app.route("/api/ai", aiRoute)
 app.route("/api/workspace", workspaceRoute)
+app.route("/api/matrix", matrixRoute)
+app.route("/api/discord", discordRoute)
 
 app.get("/api/health", (c) => c.json({ ok: true }))
 
@@ -65,6 +74,8 @@ await assertTenantRoleScoped()
 
 console.log(`coop API running on http://localhost:${port}`)
 startPoller()
+await startMatrixBridges()
+await startDiscordBridges()
 
 // no default export: bun auto-serves default exports, which would double-bind with serve()
 export { app }

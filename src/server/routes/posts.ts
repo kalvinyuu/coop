@@ -6,6 +6,7 @@ import { db } from "../auth/index.js"
 import { getUserId, getWorkspace } from "../lib/auth.js"
 import { canApprove, statusOnSchedule } from "../lib/approval.js"
 import { kick } from "../lib/poller.js"
+import { isVideoUrl } from "../providers/types.js"
 
 const { socialPosts, socialPostTargets, socialAccounts } = schema
 
@@ -59,6 +60,12 @@ posts.post("/", async (c) => {
   if (!accountRows.length) {
     return c.json({ error: "No valid accounts" }, 400)
   }
+  if (
+    accountRows.some((a) => a.network === "youtube") &&
+    !(body.mediaUrls || []).some(isVideoUrl)
+  ) {
+    return c.json({ error: "YouTube needs a video attachment" }, 400)
+  }
   const publishAt = body.publishAt ? new Date(body.publishAt) : null
   const status = publishAt ? statusOnSchedule(ws.role) : "draft"
   const id = randomUUID()
@@ -108,6 +115,28 @@ posts.patch("/:id", async (c) => {
   }>()
   const publishAt =
     body.publishAt === undefined ? post.publishAt : body.publishAt ? new Date(body.publishAt) : null
+  const mediaUrls = body.mediaUrls ?? post.mediaUrls ?? []
+  const networks = body.accountIds
+    ? (
+        await db
+          .select({ network: socialAccounts.network })
+          .from(socialAccounts)
+          .where(
+            and(
+              eq(socialAccounts.tenantId, ws.tenantId),
+              inArray(socialAccounts.id, body.accountIds),
+            ),
+          )
+      ).map((a) => a.network)
+    : (
+        await db
+          .select({ network: socialPostTargets.network })
+          .from(socialPostTargets)
+          .where(eq(socialPostTargets.postId, post.id))
+      ).map((t) => t.network)
+  if (networks.includes("youtube") && !mediaUrls.some(isVideoUrl)) {
+    return c.json({ error: "YouTube needs a video attachment" }, 400)
+  }
   await db
     .update(socialPosts)
     .set({

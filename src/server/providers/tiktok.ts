@@ -34,6 +34,20 @@ async function tokenRequest(body: Record<string, string>) {
   return json
 }
 
+// TikTok forces SELF_ONLY until the app passes the Content Posting audit. We
+// still pick the most public level the creator allows, so audited apps publish
+// publicly instead of staying private.
+const PRIVACY_ORDER = [
+  "PUBLIC_TO_EVERYONE",
+  "MUTUAL_FOLLOW_FRIENDS",
+  "FOLLOWER_OF_CREATOR",
+  "SELF_ONLY",
+]
+
+export function mostPublicPrivacy(options?: string[]): string {
+  return PRIVACY_ORDER.find((level) => options?.includes(level)) ?? "SELF_ONLY"
+}
+
 export const tiktokProvider: Provider = {
   authUrl(state, codeChallenge, redirectUri) {
     const url = new URL("https://www.tiktok.com/v2/auth/authorize/")
@@ -80,6 +94,7 @@ export const tiktokProvider: Provider = {
           ...meta,
           nickname: info.data.creator_nickname,
           privacyOptions: info.data.privacy_level_options,
+          privacyLevel: mostPublicPrivacy(info.data.privacy_level_options),
           maxVideoDurationSec: info.data.max_video_post_duration_sec,
         }
       }
@@ -115,6 +130,10 @@ export const tiktokProvider: Provider = {
         post_info: {
           title: content.slice(0, 2200),
           privacy_level: (meta.privacyLevel as string) || "SELF_ONLY",
+          disable_comment: false,
+          disable_duet: false,
+          disable_stitch: false,
+          is_aigc: false,
         },
         source_info: {
           source: "PULL_FROM_URL",

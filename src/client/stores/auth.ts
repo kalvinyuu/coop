@@ -43,8 +43,10 @@ export async function register(email: string, password: string, name: string) {
 }
 
 export async function logout() {
-  await authClient.signOut()
+  try {
+    await authClient.signOut()
+  } catch {
+    // demo/offline: the session is already gone as far as the UI is concerned
+  }
   user.value = null
-  // @ts-expect-error preact-router global
-  route("/login", true)
 }

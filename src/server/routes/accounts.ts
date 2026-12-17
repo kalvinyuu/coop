@@ -7,6 +7,7 @@ import { getProvider, makeCodeChallenge } from "../providers/index.js"
 import { NETWORKS, type Network } from "../providers/types.js"
 import { encryptJson } from "../lib/crypto.js"
 import { getUserId, getWorkspace } from "../lib/auth.js"
+import { getTenantApp, resolveApp, saveTenantApp } from "../lib/apps.js"
 
 const { socialAccounts } = schema
 
@@ -44,6 +45,29 @@ accounts.get("/", async (c) => {
   return c.json(rows)
 })
 
+accounts.get("/apps", async (c) => {
+  const ws = await getWorkspace(c)
+  if (!ws) return c.json({ error: "No workspace" }, 403)
+  const x = await getTenantApp("x", ws.tenantId)
+  return c.json({ x: { configured: !!x, clientId: x?.clientId ?? "" } })
+})
+
+// BYOK: a workspace's own X developer app. Owner only; the secret is encrypted.
+accounts.put("/apps/:network", async (c) => {
+  const ws = await getWorkspace(c)
+  if (!ws) return c.json({ error: "No workspace" }, 403)
+  if (ws.role !== "owner") return c.json({ error: "Owner only" }, 403)
+  const network = c.req.param("network") as Network
+  if (!NETWORKS.includes(network)) return c.json({ error: "Unknown network" }, 400)
+  if (network !== "x") return c.json({ error: "Only X supports BYOK today" }, 400)
+  const body = await c.req.json<{ clientId?: string; clientSecret?: string }>()
+  if (!body.clientId?.trim() || !body.clientSecret?.trim()) {
+    return c.json({ error: "Client ID and secret required" }, 400)
+  }
+  await saveTenantApp(network, ws.tenantId, body.clientId, body.clientSecret)
+  return c.json({ ok: true })
+})
+
 accounts.get("/connect/:network", async (c) => {
   const userId = await getUserId(c)
   if (!userId) return c.json({ error: "Unauthorized" }, 401)
@@ -54,18 +78,30 @@ accounts.get("/connect/:network", async (c) => {
     return c.json({ error: "Unknown network" }, 400)
   }
   const provider = getProvider(network)!
-  const missing = ["facebook", "instagram"].includes(network)
-    ? !process.env.META_APP_ID
-    : network === "x"
-      ? !process.env.X_CLIENT_ID
-      : !process.env.TIKTOK_CLIENT_KEY
+  const app = await resolveApp(network, ws.tenantId)
+  const missing =
+    network === "x"
+      ? !app
+      : network === "youtube"
+        ? !process.env.YOUTUBE_CLIENT_ID
+        : ["facebook", "instagram"].includes(network)
+          ? !process.env.META_APP_ID
+          : !process.env.TIKTOK_CLIENT_KEY
   if (missing) {
-    return c.json({ error: `${network} OAuth not configured — set credentials in .env` }, 400)
+    return c.json(
+      {
+        error:
+          network === "x"
+            ? "X is BYOK — save your X app Client ID/Secret in Settings first"
+            : `${network} OAuth not configured — set credentials in .env`,
+      },
+      400,
+    )
   }
   const state = randomBytes(16).toString("hex")
   const { verifier, challenge } = makeCodeChallenge(network)
   pendingStates.set(state, { network, verifier, createdAt: Date.now() })
-  return c.redirect(provider.authUrl(state, challenge, redirectUri(network)))
+  return c.redirect(provider.authUrl(state, challenge, redirectUri(network), app ?? undefined))
 })
 
 accounts.get("/callback/:network", async (c) => {
@@ -84,9 +120,15 @@ accounts.get("/callback/:network", async (c) => {
     return c.redirect(`${frontendUrl()}/settings?error=oauth_failed`)
   }
   try {
-    const result = await provider.exchangeCode(code, pending.verifier, redirectUri(network))
     const ws = await getWorkspace(c)
     if (!ws) return c.redirect(`${frontendUrl()}/settings?error=no_workspace`)
+    const app = await resolveApp(network, ws.tenantId)
+    const result = await provider.exchangeCode(
+      code,
+      pending.verifier,
+      redirectUri(network),
+      app ?? undefined,
+    )
     for (const account of result.accounts) {
       // one row per workspace+network+external id — re-connecting refreshes credentials
       const [existing] = await db
@@ -116,6 +158,13 @@ accounts.get("/callback/:network", async (c) => {
           network,
           externalId: account.externalId,
           ...values,
+        })
+      }
+    }
+    for (const account of result.accounts) {
+      if (provider.subscribe) {
+        await provider.subscribe(account).catch((err) => {
+          console.warn(`[coop] ${network} webhook subscription failed:`, err)
         })
       }
     }
