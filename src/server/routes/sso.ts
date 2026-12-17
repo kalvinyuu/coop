@@ -10,7 +10,7 @@ sso.get("/sso/consume", async (c) => {
   const next = ssoReturnPath(c.req.query("next"))
   let userId: string | null = null
   try {
-    userId = await consumeSsoToken(c.req.query("token") ?? "")
+    userId = await consumeSsoToken(c.req.query("token") ?? "", "coop")
   } catch (error) {
     // A dead auth database is an outage, not an expired link.
     console.error("[sso] token lookup failed:", error)
